@@ -25,6 +25,7 @@ This file governs work across this workspace and its independent repositories. R
   - **Never** include an agent name, AI attribution, or `Co-authored-by` trailer in commit messages, author/committer identity, branch names, or Git metadata. Use the existing human-configured Git identity.
   - Stay on the assigned branch; switch branches only on explicit instruction.
   - Before working in a repository not yet discussed for the task, pause that portion and ask the owner. Preserve unrelated edits.
+- **Pull requests:** Before writing or editing one, read [agent-guidance/pull-requests.md](agent-guidance/pull-requests.md).
 
 ## Architecture and repository ownership
 
