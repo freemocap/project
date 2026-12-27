@@ -4,7 +4,7 @@ executor.type = "simple"
 [tool.poe.tasks]
 organize = { script = "scripts.workspace:poe_main", help = "Move existing checkouts under repos/ without recloning; supports --dry-run" }
 setup = { script = "scripts.workspace:poe_main", help = "Clone missing repositories; preserve existing checkouts" }
-switch = { script = "scripts.workspace:poe_main", help = "Select a core branch and its declared dependency branches; supports --dry-run" }
+switch = { script = "scripts.workspace:poe_main", help = "Switch every repository that has the given branch, leaving others unchanged; supports --dry-run" }
 branch = { script = "scripts.workspace:poe_main", help = "Create a local working branch off each selected repo's base branch; supports --stack, --all, --from, --dry-run" }
 status = { script = "scripts.workspace:poe_main", help = "Show branch alignment, dirty files, upstream and core lock revisions" }
 fetch = { script = "scripts.workspace:poe_main", help = "Fetch origin for each repository without pulling or switching branches" }

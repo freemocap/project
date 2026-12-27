@@ -3,6 +3,7 @@ import contextlib
 import io
 from pathlib import Path
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -30,20 +31,31 @@ source = "dep"
 name = "utility"
 path = "utility"
 source = "utility"
+[[repos]]
+name = "docs"
+path = "docs"
+url = "https://example.com/docs"
+branch = "main"
 ''')
         self.workspace = module.Workspace(self.root)
-        self.sources = '''[tool.uv.sources]
-dep = {git = "https://example.com/dep", branch = "dependency-release"}
-utility = {git = "https://example.com/utility"}
-'''
+        for repo in self.workspace.repos:
+            self.workspace.path(repo).mkdir()
         self.calls = []
-        self.dirty = None
-        self.missing = set()
-        self.occupied = False
+        self.dirty = set()
+        self.current = {"core": "old", "dep": "old", "utility": "main", "docs": "main"}
+        self.existing_refs = {
+            ("core", "refs/heads/jon/fixes"),
+            ("dep", "refs/heads/jon/fixes"),
+            ("docs", "refs/remotes/origin/jon/fixes"),
+        }
+        self.occupied = set()
         self.fail_switch = None
         self.git_patch = patch.object(module, "git", side_effect=self.git)
         self.git_patch.start()
         self.addCleanup(self.git_patch.stop)
+        verify_checkout = patch.object(self.workspace, "verify_checkout")
+        verify_checkout.start()
+        self.addCleanup(verify_checkout.stop)
         verify = patch.object(self.workspace, "verify")
         verify.start()
         self.addCleanup(verify.stop)
@@ -53,84 +65,90 @@ utility = {git = "https://example.com/utility"}
         if args[0] == "rev-parse":
             return str(path / ".git" / args[-1])
         if args[0] == "status":
-            return " M user-work" if path.name == self.dirty else ""
+            return " M user-work" if path.name in self.dirty else ""
         if args[0] == "branch":
-            return "old"
+            return self.current.get(path.name, "old")
         if args[0] == "show-ref":
-            if (path.name, args[-1]) in self.missing:
+            if (path.name, args[-1]) not in self.existing_refs:
                 raise ValueError("missing ref")
             return "sha"
-        if args[0] == "show":
-            return self.sources
         if args[0] == "worktree":
-            return "branch refs/heads/dependency-release" if self.occupied and path.name == "dep" else ""
+            return f"branch refs/heads/{self.occupied_branch}" if path.name in self.occupied else ""
         if args[0] == "switch" and path.name == self.fail_switch:
             raise ValueError("file conflict")
         return ""
 
-    def run_switch(self, dry_run=False):
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            return self.workspace.switch("conference", dry_run)
+    occupied_branch = "jon/fixes"
+
+    def run_switch(self, branch="jon/fixes", dry_run=False):
+        out = io.StringIO()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = self.workspace.switch(branch, dry_run)
+        self.last_stdout = out.getvalue()
+        self.last_stderr = err.getvalue()
+        return rc
 
     def mutations(self):
         return [(name, args) for name, args in self.calls if args[0] in
                 {"switch", "fetch", "pull", "merge", "restore", "reset"}]
 
-    def test_preview_reads_selected_core_and_does_not_mutate(self):
-        self.assertEqual(self.run_switch(True), 0)
-        self.assertIn(("core", ("show", "refs/heads/conference:pyproject.toml")), self.calls)
-        self.assertIn(("dep", ("check-ref-format", "--branch", "dependency-release")), self.calls)
-        self.assertFalse(self.mutations())
-        self.assertFalse(any(name == "utility" for name, _ in self.calls))
-
-    def test_switch_uses_declared_dependency_branch_not_core_branch(self):
+    def test_switches_matching_repos_and_keeps_others(self):
         self.assertEqual(self.run_switch(), 0)
         self.assertEqual(self.mutations(), [
-            ("core", ("switch", "--no-overwrite-ignore", "--no-guess", "conference")),
-            ("dep", ("switch", "--no-overwrite-ignore", "--no-guess", "dependency-release")),
+            ("core", ("switch", "--no-overwrite-ignore", "--no-guess", "jon/fixes")),
+            ("dep", ("switch", "--no-overwrite-ignore", "--no-guess", "jon/fixes")),
+            ("docs", ("switch", "--no-overwrite-ignore", "--track", "-c", "jon/fixes", "origin/jon/fixes")),
         ])
+        self.assertIn("KEEP utility: no branch 'jon/fixes'", self.last_stdout)
 
-    def test_remote_only_core_reads_remote_sources_and_creates_tracking_branch(self):
-        self.missing.add(("core", "refs/heads/conference"))
+    def test_preview_does_not_mutate(self):
+        self.assertEqual(self.run_switch(dry_run=True), 0)
+        self.assertFalse(self.mutations())
+        self.assertIn("PLAN core: old -> jon/fixes (existing local branch)", self.last_stdout)
+        self.assertIn("PLAN docs: main -> jon/fixes (create from cached origin ref)", self.last_stdout)
+        self.assertIn("KEEP utility: no branch 'jon/fixes'", self.last_stdout)
+
+    def test_core_without_branch_is_kept_while_other_repos_switch(self):
+        self.existing_refs.discard(("core", "refs/heads/jon/fixes"))
         self.assertEqual(self.run_switch(), 0)
-        self.assertIn(("core", ("show", "refs/remotes/origin/conference:pyproject.toml")), self.calls)
-        self.assertEqual(self.mutations()[0][1],
-                         ("switch", "--no-overwrite-ignore", "--track", "-c", "conference", "origin/conference"))
+        self.assertEqual(self.mutations(), [
+            ("dep", ("switch", "--no-overwrite-ignore", "--no-guess", "jon/fixes")),
+            ("docs", ("switch", "--no-overwrite-ignore", "--track", "-c", "jon/fixes", "origin/jon/fixes")),
+        ])
+        self.assertIn("KEEP core: no branch 'jon/fixes'", self.last_stdout)
 
-    def test_dirty_dependency_blocks_before_core_switch(self):
-        self.dirty = "dep"
+    def test_local_branch_takes_precedence_over_origin_ref(self):
+        self.existing_refs.add(("docs", "refs/heads/jon/fixes"))
+        self.assertEqual(self.run_switch(), 0)
+        self.assertIn(("docs", ("switch", "--no-overwrite-ignore", "--no-guess", "jon/fixes")), self.mutations())
+
+    def test_already_on_branch_and_unrelated_dirty_repos_do_not_block(self):
+        self.current["core"] = "jon/fixes"
+        self.dirty = {"core", "utility"}
+        self.assertEqual(self.run_switch(), 0)
+        self.assertEqual(self.mutations(), [
+            ("dep", ("switch", "--no-overwrite-ignore", "--no-guess", "jon/fixes")),
+            ("docs", ("switch", "--no-overwrite-ignore", "--track", "-c", "jon/fixes", "origin/jon/fixes")),
+        ])
+        self.assertIn("KEEP core: already on jon/fixes", self.last_stdout)
+
+    def test_all_matching_repos_already_on_branch_succeeds_without_mutations(self):
+        self.existing_refs = {("dep", "refs/heads/jon/fixes")}
+        self.current["dep"] = "jon/fixes"
+        self.assertEqual(self.run_switch(), 0)
+        self.assertFalse(self.mutations())
+        self.assertIn("KEEP dep: already on jon/fixes", self.last_stdout)
+
+    def test_dirty_matching_repo_blocks_before_any_switch(self):
+        self.dirty = {"dep"}
         with self.assertRaisesRegex(ValueError, "uncommitted"):
             self.run_switch()
         self.assertFalse(self.mutations())
 
-    def test_dirty_core_blocks_before_reading_committed_sources(self):
-        self.dirty = "core"
-        with self.assertRaisesRegex(ValueError, "uncommitted"):
-            self.run_switch()
-        self.assertFalse(any(args[0] == "show" for _, args in self.calls))
-        self.assertFalse(self.mutations())
-
-    def test_missing_dependency_branch_blocks_before_core_switch(self):
-        self.missing.update({("dep", "refs/heads/dependency-release"),
-                             ("dep", "refs/remotes/origin/dependency-release")})
-        with self.assertRaisesRegex(ValueError, "missing ref"):
-            self.run_switch()
-        self.assertFalse(self.mutations())
-
-    def test_occupied_branch_blocks_before_core_switch(self):
-        self.occupied = True
+    def test_occupied_branch_blocks_before_any_switch(self):
+        self.occupied = {"dep"}
         with self.assertRaisesRegex(ValueError, "another worktree"):
-            self.run_switch()
-        self.assertFalse(self.mutations())
-
-    def test_partial_failure_returns_nonzero_without_rollback(self):
-        self.fail_switch = "dep"
-        self.assertEqual(self.run_switch(), 1)
-        self.assertEqual([name for name, _ in self.mutations()], ["core", "dep"])
-
-    def test_revision_source_blocks_before_mutation(self):
-        self.sources = self.sources.replace('branch = "dependency-release"', 'rev = "abcdef"')
-        with self.assertRaisesRegex(ValueError, "revision/tag"):
             self.run_switch()
         self.assertFalse(self.mutations())
 
@@ -142,7 +160,25 @@ utility = {git = "https://example.com/utility"}
             self.run_switch()
         self.assertFalse(self.mutations())
 
+    def test_no_matching_repo_raises_without_mutation(self):
+        with self.assertRaisesRegex(ValueError, "No repository has branch 'nonexistent'"):
+            self.run_switch("nonexistent")
+        self.assertFalse(self.mutations())
+
+    def test_missing_checkout_is_skipped(self):
+        self.workspace.path(self.workspace.repos[2]).rmdir()  # utility
+        self.assertEqual(self.run_switch(), 0)
+        self.assertIn("SKIP utility: missing checkout", self.last_stdout)
+        self.assertEqual([name for name, _ in self.mutations()], ["core", "dep", "docs"])
+
+    def test_partial_failure_returns_nonzero_without_rollback(self):
+        self.fail_switch = "dep"
+        self.assertEqual(self.run_switch(), 1)
+        self.assertEqual([name for name, _ in self.mutations()], ["core", "dep"])
+
     def test_setup_override_only_changes_clone_target(self):
+        for repo in self.workspace.repos:
+            self.workspace.path(repo).rmdir()
         with contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(self.workspace.setup(True, "conference"), 0)
         self.assertIn("PLAN core: conference", output.getvalue())
@@ -150,41 +186,46 @@ utility = {git = "https://example.com/utility"}
         self.assertFalse(self.mutations())
 
     def test_status_treats_core_manifest_branch_as_clone_default(self):
-        for repo in self.workspace.repos:
-            self.workspace.path(repo).mkdir()
         with patch.object(self.workspace, "target", return_value={"git": "unused", "branch": "conference"}):
             rows = self.workspace.status()
         self.assertEqual(rows[0]["expected"], "old")
         self.assertNotIn("branch mismatch", rows[0]["issues"])
         self.assertIn("branch mismatch", rows[1]["issues"])
 
-    def test_editable_sources_use_selected_core_clone_metadata(self):
-        self.sources = '''[tool.uv.sources]
+    def test_editable_sources_use_core_clone_metadata(self):
+        project = tomllib.loads('''[tool.uv.sources]
 dep = {path = "../dep", editable = true}
 utility = {path = "../utility", editable = true}
 [tool.freemocap.workspace.sources]
 dep = {git = "https://example.com/dep", branch = "local-release"}
 utility = {git = "https://example.com/utility"}
-'''
-        self.assertEqual(self.run_switch(True), 0)
-        self.assertIn(("dep", ("check-ref-format", "--branch", "local-release")), self.calls)
-        self.assertFalse(self.mutations())
+''')
+        dep = next(r for r in self.workspace.repos if r["name"] == "dep")
+        self.assertEqual(self.workspace.target(dep, project)["branch"], "local-release")
 
     def test_editable_path_must_match_manifest(self):
-        self.sources = '''[tool.uv.sources]
+        project = tomllib.loads('''[tool.uv.sources]
 dep = {path = "../wrong-checkout", editable = true}
-'''
+''')
+        dep = next(r for r in self.workspace.repos if r["name"] == "dep")
         with self.assertRaisesRegex(ValueError, "manifest checkout"):
-            self.run_switch()
-        self.assertFalse(self.mutations())
+            self.workspace.target(dep, project)
 
     def test_editable_source_requires_clone_metadata(self):
-        self.sources = '''[tool.uv.sources]
+        project = tomllib.loads('''[tool.uv.sources]
 dep = {path = "../dep", editable = true}
-'''
+''')
+        dep = next(r for r in self.workspace.repos if r["name"] == "dep")
         with self.assertRaisesRegex(ValueError, "clone metadata"):
-            self.run_switch()
-        self.assertFalse(self.mutations())
+            self.workspace.target(dep, project)
+
+    def test_revision_source_raises_in_target(self):
+        project = tomllib.loads('''[tool.uv.sources]
+dep = {git = "https://example.com/dep", rev = "abcdef"}
+''')
+        dep = next(r for r in self.workspace.repos if r["name"] == "dep")
+        with self.assertRaisesRegex(ValueError, "revision/tag"):
+            self.workspace.target(dep, project)
 
 
 if __name__ == "__main__":

@@ -19,7 +19,9 @@ project/
     ├── skellytracker/
     ├── skellyforge/
     ├── freemocap_blender_addon/
-    ├── freemocap.github.io/       # federated documentation hub (docs.freemocap.org)
+    ├── sites/
+    │   ├── freemocap.github.io/   # federated documentation hub (docs.freemocap.org)
+    │   └── freemocap_dot_org/     # main website (freemocap.org)
     └── utils/
         ├── skellylogs/
         ├── skellypings/
@@ -94,8 +96,8 @@ Run from the workspace root or use `poe -C /path/to/project <command>`.
 | --- | --- |
 | `poe setup` | Clone missing repositories; preserve existing ones |
 | `poe setup --core-branch BRANCH` | Override the initial core clone branch |
-| `poe switch BRANCH --dry-run` | Preview core and dependency branch selection from local refs |
-| `poe switch BRANCH` | Select core and the dependency branches declared in that core branch |
+| `poe switch BRANCH --dry-run` | Preview which repositories have BRANCH from local refs |
+| `poe switch BRANCH` | Switch every repository that has BRANCH; leave others unchanged |
 | `poe branch NAME [--stack \| --all \| REPOS...]` | Create a local working branch off each selected repo's base branch (`--from REF`, `--dry-run`) |
 | `poe organize` | Move legacy top-level checkouts under repos/ |
 | `poe status` | Show branches, local changes, cached upstream counts, core lock SHAs |
@@ -122,7 +124,7 @@ align accept optional repository names; normal use needs none. Dry-run and
 status use local information and cannot predict newly published remote changes.
 Core lock equality does not verify installed packages.
 
-## Select a core branch
+## Switch branches
 
 The manifest's core branch is a default for new clones, not a restriction on
 existing checkouts. `poe setup --core-branch BRANCH` overrides that default for
@@ -132,24 +134,25 @@ After committing pending work, run these commands yourself:
 
 ```sh
 poe fetch
-poe switch sfn26 --dry-run
-poe switch sfn26
+poe switch jon/fixes --dry-run
+poe switch jon/fixes
 poe status
 ```
 
-Switch reads `pyproject.toml` from the selected core branch's committed tree.
-For editable path sources it reads Git URLs and branch targets from that file's
-`[tool.freemocap.workspace.sources]` table and checks the paths against the manifest.
-It selects each managed dependency's declared branch, which can differ from
-the core branch name. Unpinned dependencies and repositories outside core's
-sources stay unchanged. A local branch takes precedence over a cached origin
-branch; switch creates a tracking branch only when no local branch exists.
+Switch checks every manifest repository for `BRANCH` using local refs only.
+Repositories that have a matching local branch or cached `origin/BRANCH` ref
+switch to it; repositories without that branch stay on their current branch.
+A local branch takes precedence over a cached origin branch; switch creates a
+tracking branch only when no local branch exists. If no repository has `BRANCH`,
+switch reports an error.
 
-Switch preflights every selected checkout before changing any branch. Pending
-tracked or untracked files, active Git operations, missing branches, and target
-branches occupied by other worktrees block the operation. Ignored files are
-protected by Git's `--no-overwrite-ignore`. A later filesystem conflict can
-still stop execution; completed switches remain and are reported.
+Switch preflights every repository that will change branches before mutating
+any checkout. Pending tracked or untracked files, active Git operations, and
+target branches occupied by other worktrees block the operation. Repositories
+that do not have `BRANCH` (or are already on it) are left untouched and do not
+block the switch. Ignored files are protected by Git's `--no-overwrite-ignore`.
+A later filesystem conflict can still stop execution; completed switches remain
+and are reported.
 
 Switch does not fetch, advance branch tips, rewrite declarations, or refresh
 environments. Dry runs use local refs only. After reviewing status, use

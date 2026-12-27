@@ -96,13 +96,16 @@ class Workspace:
             raise ValueError(f"{repo['name']}: revision/tag source requires explicit handling")
         return source
 
-    def verify(self, repo: dict, target: dict) -> None:
+    def verify_checkout(self, repo: dict) -> None:
         path = self.path(repo)
         if not (path / ".git").exists():
             raise ValueError("Path exists but is not an independent Git checkout")
         if Path(git(path, "rev-parse", "--show-toplevel")).resolve() != path.resolve():
             raise ValueError("Path is not the repository root")
-        origin = git(path, "remote", "get-url", "origin")
+
+    def verify(self, repo: dict, target: dict) -> None:
+        self.verify_checkout(repo)
+        origin = git(self.path(repo), "remote", "get-url", "origin")
         if normalized_url(origin) != normalized_url(target["git"]):
             raise ValueError("Origin does not match configured source; inspect git remote -v")
 
@@ -207,14 +210,38 @@ class Workspace:
         return rows
 
     def switch(self, branch: str, dry_run: bool = False) -> int:
-        """Select core and its declared dependency branches using local refs only."""
+        """Switch every manifest repository that has the branch; leave others unchanged."""
+        git(self.root, "check-ref-format", "--branch", branch)
         plans = []
+        matched = 0
 
-        def plan(repo: dict, target: dict) -> str:
+        for repo in self.repos:
             path = self.path(repo)
-            self.verify(repo, target)
-            selected = target["branch"]
-            git(path, "check-ref-format", "--branch", selected)
+            if not path.exists():
+                print(f"SKIP {repo['name']}: missing checkout")
+                continue
+            try:
+                self.verify_checkout(repo)
+            except ValueError as exc:
+                raise ValueError(f"{repo['name']}: {exc}") from exc
+
+            current = git(path, "branch", "--show-current")
+            create = False
+            try:
+                git(path, "show-ref", "--verify", f"refs/heads/{branch}")
+            except ValueError:
+                try:
+                    git(path, "show-ref", "--verify", f"refs/remotes/origin/{branch}")
+                    create = True
+                except ValueError:
+                    print(f"KEEP {repo['name']}: no branch '{branch}' (staying on {current or 'DETACHED'})")
+                    continue
+
+            matched += 1
+            if current == branch:
+                print(f"KEEP {repo['name']}: already on {branch}")
+                continue
+
             for marker in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge",
                            "rebase-apply", "sequencer", "BISECT_START"):
                 marker_path = Path(git(path, "rev-parse", "--git-path", marker))
@@ -224,46 +251,28 @@ class Workspace:
                     raise ValueError(f"{repo['name']}: Git operation in progress ({marker})")
             if git(path, "status", "--porcelain=v1", "--untracked-files=all"):
                 raise ValueError(f"{repo['name']}: uncommitted files; commit them before switching")
-            current = git(path, "branch", "--show-current")
-            ref = f"refs/heads/{selected}"
-            create = False
-            try:
-                git(path, "show-ref", "--verify", ref)
-            except ValueError:
-                ref = f"refs/remotes/origin/{selected}"
-                git(path, "show-ref", "--verify", ref)
-                create = True
-            if current != selected:
-                if f"branch refs/heads/{selected}" in git(path, "worktree", "list", "--porcelain").splitlines():
-                    raise ValueError(f"{repo['name']}: {selected} is checked out in another worktree")
-            plans.append((repo, selected, current, create))
-            return ref
+            if f"branch refs/heads/{branch}" in git(path, "worktree", "list", "--porcelain").splitlines():
+                raise ValueError(f"{repo['name']}: {branch} is checked out in another worktree")
+            plans.append((repo, current, create))
 
-        core_ref = plan(self.core, {"git": self.core["url"], "branch": branch})
-        project = tomllib.loads(git(self.path(self.core), "show", f"{core_ref}:pyproject.toml"))
-        for repo in self.repos:
-            if "source" not in repo:
-                continue
-            source = self.target(repo, project)
-            if not source.get("branch"):
-                print(f"KEEP {repo['name']}: core does not pin a branch")
-                continue
-            plan(repo, source)
-        for repo, selected, current, create in plans:
-            print(f"PLAN {repo['name']}: {current or 'DETACHED'} -> {selected}"
+        if not matched:
+            raise ValueError(f"No repository has branch '{branch}' (run poe fetch to refresh remote refs)")
+
+        for repo, current, create in plans:
+            print(f"PLAN {repo['name']}: {current or 'DETACHED'} -> {branch}"
                   + (" (create from cached origin ref)" if create else " (existing local branch)"))
         if dry_run:
             print("Dry run: no changes. Uses local refs; fetch first to discover published branches.")
             return 0
         completed = []
-        for repo, selected, current, create in plans:
+        for repo, current, create in plans:
             try:
-                if current != selected:
-                    args = ["switch", "--no-overwrite-ignore"]
-                    args.extend(["--track", "-c", selected, f"origin/{selected}"] if create
-                                else ["--no-guess", selected])
-                    git(self.path(repo), *args)
+                args = ["switch", "--no-overwrite-ignore"]
+                args.extend(["--track", "-c", branch, f"origin/{branch}"] if create
+                            else ["--no-guess", branch])
+                git(self.path(repo), *args)
                 completed.append(repo["name"])
+                print(f"SWITCHED {repo['name']}: {current or 'DETACHED'} -> {branch}", flush=True)
             except (ValueError, OSError) as exc:
                 print(f"ERROR {repo['name']}: {exc}", file=sys.stderr)
                 print(f"Stopped. Switched: {', '.join(completed) or 'none'}. No rollback performed.")
@@ -630,8 +639,8 @@ def main(argv: list[str] | None = None) -> int:
     setup = sub.add_parser("setup", help="Clone missing repositories, core first")
     setup.add_argument("--dry-run", action="store_true")
     setup.add_argument("--core-branch", help="Override the manifest's initial core branch")
-    switch = sub.add_parser("switch", help="Switch core and dependencies using the selected core branch's sources")
-    switch.add_argument("branch", help="Existing local or cached origin core branch")
+    switch = sub.add_parser("switch", help="Switch every repository that has the given branch; leave others unchanged")
+    switch.add_argument("branch", help="Existing local or cached origin branch name")
     switch.add_argument("--dry-run", action="store_true")
     branch_cmd = sub.add_parser("branch", help="Create a local working branch off each selected repo's base branch")
     branch_cmd.add_argument("name", help="New local branch name (e.g. development-cleanup)")
