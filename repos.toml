@@ -51,9 +51,15 @@ path = "repos/sdk"
 url = "https://github.com/freemocap/sdk"
 branch = "main"
 
-# Federated documentation hub (docs.freemocap.org).
+# Public websites (docs.freemocap.org, freemocap.org).
 [[repos]]
 name = "freemocap.github.io"
-path = "repos/freemocap.github.io"
+path = "repos/sites/freemocap.github.io"
 url = "https://github.com/freemocap/freemocap.github.io"
+branch = "main"
+
+[[repos]]
+name = "freemocap_dot_org"
+path = "repos/sites/freemocap_dot_org"
+url = "https://github.com/freemocap/freemocap_dot_org"
 branch = "main"

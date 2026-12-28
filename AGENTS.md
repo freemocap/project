@@ -4,7 +4,7 @@ This file governs work across this workspace and its independent repositories. R
 
 ## Workspace layout and publishing
 
-- Canonical checkouts live under `repos/` (including `repos/utils/`) and are defined by `repos.toml`.
+- Canonical checkouts live under `repos/` (including `repos/sites/` and `repos/utils/`) and are defined by `repos.toml`.
 - Disposable Git worktrees and throwaway clones must live under the ignored sibling `worktrees/` directory—**never** inside `repos/`.
 - The outer repository ignores `/repos/` and `/worktrees/`. Publish only workspace tooling, instructions, manifest, skills, and tests to `https://github.com/freemocap/project`; never stage child repository contents.
 - Child histories remain independent without Git submodules. Workspace commands (`poe setup`, `status`, `switch`, `branch`, `fetch`, `pull`, `align`) are documented in `README.md`.
@@ -27,6 +27,19 @@ This file governs work across this workspace and its independent repositories. R
   - Before working in a repository not yet discussed for the task, pause that portion and ask the owner. Preserve unrelated edits.
 - **Pull requests:** Before writing or editing one, read [agent-guidance/pull-requests.md](agent-guidance/pull-requests.md).
 
+## Test data
+
+**Use the reference recordings first, for every test, timing, and bug reproduction.** Both are the same real session: 3 cameras (720×1280), a 7×5 ChArUco board with 58 mm squares moved around first, then a person moving. They are in `~/freemocap_data/recordings/`:
+
+| Recording | Frames per camera | Use for |
+| --- | --- | --- |
+| `freemocap_test_data` | 222 at 6 fps | fast checks |
+| `freemocap_sample_data` | 1,108 at 30 fps | live speed, filtering, full runs |
+
+- Never ask for live cameras, except to test camera capture itself (SkellyCam). `MockCameraGroup` (`repos/freemocap/freemocap/tests/pipelines/mocks/mock_camera_group.py`) plays a recording into the real shared memory and worker processes.
+- If these recordings do not show a problem, build the case from them (for example, repeat frames). The other recordings in that folder are the owner's own: read-only, use them only in addition, and say so.
+- In code: `acquire_recording(TEST_DATA)` or `(SAMPLE_DATA)` from `freemocap.tools.datasets.catalog` returns the local copy, or downloads it. Tests: `poe test-reference`. Details: `repos/freemocap/freemocap/tests/REAL_DATA.md`.
+
 ## Architecture and repository ownership
 
 Trace the actual code, tests, and contracts end-to-end before proposing changes. Treat missing context as a research obligation, not evidence that a design is missing.
@@ -45,7 +58,8 @@ Trace the actual code, tests, and contracts end-to-end before proposing changes.
 | `repos/skellyforge/` | Standalone 3D geometry, generic skeleton definitions, reconstruction, biomechanics | `skellyforge/core/{math,skeleton,biomechanics}/`, `skellyforge/definitions/` |
 | `repos/freemocap_blender_addon/` | Downstream Blender import, visualization, animation, and VRM export | `freemocap_blender_addon/freemocap_data_handler/`, `core_functions/`, `blender_ui/` |
 | `repos/sdk/` | Reusable client, server, playback UI, and desktop packages (parallel extraction) | `packages/{client,server,ui,desktop}/` |
-| `repos/freemocap.github.io/` | Federated documentation hub (`docs.freemocap.org`) | `data/repos.yml`, `docs/`, `concepts/` |
+| `repos/sites/freemocap.github.io/` | Federated documentation hub (`docs.freemocap.org`) | `data/repos.yml`, `docs/`, `concepts/` |
+| `repos/sites/freemocap_dot_org/` | Main FreeMoCap website (`freemocap.org`) | `httpdocs/`, `go/`, `tools/` |
 | `repos/utils/skellylogs/` | Shared logging configuration, handlers, and queue utilities | `skellylogs/`, `tests/` |
 | `repos/utils/skellypings/` | Lightweight telemetry client (`skellypings/`) and separate server (`server/`) | `skellypings/`, `server/` |
 | `repos/utils/skellydocs/` | Shared Docusaurus theme (`src/theme/`) and CLI (`src/bin/`) | `src/`, `templates/` |
