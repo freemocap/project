@@ -94,6 +94,8 @@ Run from the workspace root or use `poe -C /path/to/project <command>`.
 
 | Command | Behavior |
 | --- | --- |
+| `poe run-freemocap` | Launch FreeMoCap server and UI from `repos/freemocap` in a dedicated terminal (`--here`, `--dry-run`) |
+| `poe run REPO` | Launch any manifest repository that provides `run_<repo>.{cmd,command,sh}` (e.g. `poe run freemocap`) |
 | `poe setup` | Clone missing repositories; preserve existing ones |
 | `poe setup --core-branch BRANCH` | Override the initial core clone branch |
 | `poe switch BRANCH --dry-run` | Preview which repositories have BRANCH from local refs |

@@ -2,6 +2,8 @@
 executor.type = "simple"
 
 [tool.poe.tasks]
+run = { script = "scripts.launch:poe_main", help = "Launch a repository app by manifest name (e.g. poe run freemocap)" }
+run-freemocap = { script = "scripts.launch:poe_main", help = "Launch FreeMoCap server and UI from repos/freemocap in a dedicated terminal" }
 organize = { script = "scripts.workspace:poe_main", help = "Move existing checkouts under repos/ without recloning; supports --dry-run" }
 setup = { script = "scripts.workspace:poe_main", help = "Clone missing repositories; preserve existing checkouts" }
 switch = { script = "scripts.workspace:poe_main", help = "Switch every repository that has the given branch, leaving others unchanged; supports --dry-run" }
