@@ -138,13 +138,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def poe_main() -> None:
-    """Handle `poe run <repo>` and `poe run-<repo>` task invocations."""
-    task = sys.argv[0]
-    args = sys.argv[1:]
-    if task.startswith("run-"):
-        repo = task.removeprefix("run-")
-        sys.exit(main([repo, *args]))
-    sys.exit(main(args))
+    """Handle `poe run <repo>` invocations."""
+    sys.exit(main(sys.argv[1:]))
 
 
 if __name__ == "__main__":

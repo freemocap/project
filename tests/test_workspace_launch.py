@@ -92,12 +92,12 @@ class WorkspaceLaunchTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("Unknown repository", stderr.getvalue())
 
-    def test_poe_run_freemocap_alias_dispatches_to_freemocap(self) -> None:
+    def test_poe_run_dispatches_to_requested_repo(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _write_fake_workspace(root)
             stdout = StringIO()
-            with patch("sys.argv", ["run-freemocap", "--root", str(root), "--dry-run"]), patch("sys.stdout", stdout):
+            with patch("sys.argv", ["run", "freemocap", "--root", str(root), "--dry-run"]), patch("sys.stdout", stdout):
                 with self.assertRaises(SystemExit) as exited:
                     launch.poe_main()
             self.assertEqual(exited.exception.code, 0)
