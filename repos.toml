@@ -51,6 +51,12 @@ path = "repos/sdk"
 url = "https://github.com/freemocap/sdk"
 branch = "main"
 
+# MCP server and institutional knowledge interface.
+[[repos]]
+name = "mcp"
+path = "repos/mcp"
+source = "freemocap-mcp"
+
 # Public websites (docs.freemocap.org, freemocap.org).
 [[repos]]
 name = "freemocap.github.io"
